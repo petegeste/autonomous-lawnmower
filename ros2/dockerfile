@@ -1,0 +1,65 @@
+# ROS 2 Humble on Ubuntu 22.04 with RViz/desktop tools, Gazebo Fortress (Ignition Gazebo 6) + ROS bridges, and noVNC.
+#
+# Desktop vs simulation (verified against apt on Jammy):
+#   - ros-humble-desktop: RViz2, rqt, tutorials, demos — does NOT pull in Gazebo.
+#   - ros-humble-simulation: depends on ros-humble-ros-ign-gazebo, ros-humble-ros-gz-sim, bridges, etc.
+#     (Gazebo Fortress for Humble, not Gazebo Classic 11). Install other packages explicitly if you need Classic.
+#
+# After build: map port 6080 and open http://localhost:6080/vnc.html (default VNC password: rosdocker).
+# Override at build time: docker build --build-arg VNC_PASSWORD=yourpass -f dockerfile .
+
+FROM ros:humble-ros-base-jammy
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    DISPLAY=:1 \
+    LIBGL_ALWAYS_SOFTWARE=1
+
+ARG VNC_PASSWORD=rosdocker
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    dbus-x11 \
+    fluxbox \
+    fonts-dejavu-core \
+    libgl1-mesa-dri \
+    mesa-utils \
+    novnc \
+    ros-humble-desktop \
+    ros-humble-simulation \
+    tigervnc-standalone-server \
+    tigervnc-tools \
+    websockify \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN mkdir -p /root/.vnc \
+    && echo "$VNC_PASSWORD" | tigervncpasswd -f > /root/.vnc/passwd \
+    && chmod 600 /root/.vnc/passwd
+
+RUN printf '%s\n' \
+    '#!/bin/bash' \
+    'unset SESSION_MANAGER' \
+    'unset DBUS_SESSION_BUS_ADDRESS' \
+    'fluxbox &' \
+    'exec tail -f /dev/null' \
+    > /root/.vnc/xstartup && chmod +x /root/.vnc/xstartup
+
+RUN echo 'source /opt/ros/humble/setup.bash' >> /root/.bashrc
+
+RUN cat <<'EOF' > /usr/local/bin/docker-entrypoint.sh
+#!/bin/bash
+set -e
+export DISPLAY=:1
+
+vncserver -kill :1 2>/dev/null || true
+vncserver :1 -geometry 1920x1080 -depth 24 -localhost yes
+
+websockify --web=/usr/share/novnc/ 0.0.0.0:6080 localhost:5901 &
+
+source /opt/ros/humble/setup.bash
+exec "$@"
+EOF
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh
+
+EXPOSE 6080
+
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
+CMD ["bash", "-l"]
