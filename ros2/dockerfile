@@ -1,0 +1,111 @@
+# ROS 2 Humble on Ubuntu 22.04 with RViz/desktop tools, Gazebo Fortress (Ignition Gazebo 6) + ROS bridges, and noVNC.
+#
+# Base: official Docker Hub library/ros (multi-arch, including Apple Silicon). There is no humble-desktop-only
+# tag there, so we use ros:humble-ros-base-jammy and install ros-humble-desktop from apt.
+#
+# Desktop vs simulation (Jammy):
+#   - ros-humble-desktop: RViz2, rqt, tutorials, demos — does NOT pull in Gazebo.
+#   - ros-humble-simulation: ros_gz_sim, bridges, etc. (Gazebo Fortress for Humble, not Gazebo Classic).
+#
+# After build: map port 6080 and open http://localhost:6080/vnc.html (default VNC password: rosdocker).
+# Override at build time: docker build --build-arg VNC_PASSWORD=yourpass -f dockerfile .
+#
+# Gazebo (Gazebo Sim / Fortress, not Gazebo Classic):
+#   In a terminal with the desktop session (noVNC):  export DISPLAY=:1
+#   Empty world:   ros2 launch ros_gz_sim gz_sim.launch.py
+#   With args:     ros2 launch ros_gz_sim gz_sim.launch.py gz_args:="-r empty.sdf"
+#   CLI only:      gz sim shapes.sdf   # or  ign gazebo  (deprecated alias)
+#
+# Foxglove Studio is installed as foxglove-studio (run inside noVNC or from an SSH -X session).
+# Humble does not ship ros-humble-foxglove-bridge binaries; to stream live ROS to Studio from the host,
+# build https://github.com/foxglove/ros-foxglove-bridge from source, or use https://app.foxglove.dev/ with a forwarded WebSocket port.
+
+FROM ros:humble-ros-base-jammy
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    DISPLAY=:1 \
+    LIBGL_ALWAYS_SOFTWARE=1
+
+ARG VNC_PASSWORD=rosdocker
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    dbus-x11 \
+    fluxbox \
+    fonts-dejavu-core \
+    git \
+    libgl1-mesa-dri \
+    mesa-utils \
+    novnc \
+    python3-colcon-common-extensions \
+    python3-pip \
+    ros-humble-desktop \
+    ros-humble-simulation \
+    tigervnc-standalone-server \
+    tigervnc-tools \
+    websockify \
+    && rm -rf /var/lib/apt/lists/*
+
+# Foxglove Studio (.deb from Foxglove; amd64 and arm64). Humble has no apt package for foxglove_bridge.
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates wget \
+    && ARCH=$(dpkg --print-architecture) \
+    && case "$ARCH" in \
+         amd64) FG_URL="https://get.foxglove.dev/desktop/latest/foxglove-studio-latest-linux-amd64.deb" ;; \
+         arm64) FG_URL="https://get.foxglove.dev/desktop/latest/foxglove-studio-latest-linux-arm64.deb" ;; \
+         *) FG_URL="" ;; \
+       esac \
+    && if [ -n "$FG_URL" ]; then \
+         wget -qO /tmp/foxglove-studio.deb "$FG_URL" \
+         && apt-get install -y --no-install-recommends /tmp/foxglove-studio.deb \
+         && rm -f /tmp/foxglove-studio.deb; \
+       else \
+         echo "Foxglove Studio: no .deb for arch $ARCH; install from https://foxglove.dev/download"; \
+       fi \
+    && apt-get purge -y wget \
+    && apt-get autoremove -y \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN mkdir -p /root/.vnc \
+    && echo "$VNC_PASSWORD" | tigervncpasswd -f > /root/.vnc/passwd \
+    && chmod 600 /root/.vnc/passwd
+
+RUN printf '%s\n' \
+    '#!/bin/bash' \
+    'unset SESSION_MANAGER' \
+    'unset DBUS_SESSION_BUS_ADDRESS' \
+    'fluxbox &' \
+    'exec tail -f /dev/null' \
+    > /root/.vnc/xstartup && chmod +x /root/.vnc/xstartup
+
+RUN echo 'source /opt/ros/humble/setup.bash' >> /root/.bashrc
+
+# Separate script so Dev Containers can start noVNC even when the image ENTRYPOINT is replaced
+# (Cursor/VS Code often inject their own entrypoint and never run docker-entrypoint.sh).
+RUN cat <<'EOF' > /usr/local/bin/start-novnc.sh
+#!/bin/bash
+set -e
+export DISPLAY=:1
+vncserver -kill :1 2>/dev/null || true
+vncserver :1 -geometry 1920x1080 -depth 24 -localhost yes
+pkill -f 'websockify.*:6080' 2>/dev/null || true
+sleep 0.2
+# postStartCommand runs in a short-lived shell; a plain background job can be killed when
+# that session ends. setsid -f detaches websockify so port 6080 keeps listening.
+setsid -f websockify --web=/usr/share/novnc/ 0.0.0.0:6080 localhost:5901 \
+  </dev/null >>/tmp/websockify.log 2>&1
+EOF
+RUN chmod +x /usr/local/bin/start-novnc.sh
+
+RUN cat <<'EOF' > /usr/local/bin/docker-entrypoint.sh
+#!/bin/bash
+set -e
+/usr/local/bin/start-novnc.sh
+source /opt/ros/humble/setup.bash
+exec "$@"
+EOF
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh
+
+EXPOSE 6080
+
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
+CMD ["bash", "-l"]

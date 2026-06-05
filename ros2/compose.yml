@@ -1,0 +1,17 @@
+services:
+  ros2:
+    build:
+      context: .
+      dockerfile: dockerfile
+      args:
+        VNC_PASSWORD: ${VNC_PASSWORD:-rosdocker}
+    image: ros2-humble-novnc:local
+    container_name: ros2-humble-novnc
+    ports:
+      - "${NOVNC_PORT:-6080}:6080"
+    environment:
+      LIBGL_ALWAYS_SOFTWARE: ${LIBGL_ALWAYS_SOFTWARE:-1}
+    # Gazebo / RViz often need more than Docker’s default 64MB shm
+    shm_size: "1gb"
+    stdin_open: true
+    tty: true
