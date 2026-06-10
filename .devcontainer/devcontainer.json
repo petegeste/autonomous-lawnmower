@@ -1,8 +1,11 @@
 {
-  "name": "ROS 2 Humble (noVNC + sim)",
+  "name": "ROS 2 Humble (headless + sim)",
   "build": {
     "dockerfile": "../ros2/dockerfile",
-    "context": ".."
+    "context": "..",
+    "args": {
+      "WITH_UI": "0"
+    }
   },
   "workspaceFolder": "/workspaces/${localWorkspaceFolderBasename}",
   "remoteUser": "root",
@@ -10,13 +13,6 @@
   "containerEnv": {
     "ROS_DOMAIN_ID": "42",
     "LIBGL_ALWAYS_SOFTWARE": "1"
-  },
-  "forwardPorts": [6080],
-  "portsAttributes": {
-    "6080": {
-      "label": "noVNC",
-      "onAutoForward": "notify"
-    }
   },
   "customizations": {
     "vscode": {
@@ -28,6 +24,5 @@
       ]
     }
   },
-  "postCreateCommand": "bash -lc 'source /opt/ros/humble/setup.bash && if [ -d ros2/src ] && [ \"$(find ros2/src -maxdepth 3 -name package.xml 2>/dev/null | wc -l)\" -gt 0 ]; then rosdep update && rosdep install --from-paths ros2/src --ignore-src -y -r; else echo \"No ROS packages in ros2/src yet; skipping rosdep.\"; fi'",
-  "postStartCommand": "/usr/local/bin/start-novnc.sh"
+  "postCreateCommand": "bash -lc 'source /opt/ros/humble/setup.bash && if [ -d ros2/src ] && [ \"$(find ros2/src -maxdepth 3 -name package.xml 2>/dev/null | wc -l)\" -gt 0 ]; then rosdep update && rosdep install --from-paths ros2/src --ignore-src -y -r; else echo \"No ROS packages in ros2/src yet; skipping rosdep.\"; fi'"
 }
